@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/webhub
+    username: webhub
+    password: "200573Wenrui#"
+  thymeleaf:
+    cache: true
+server:
+  port: 8081
+    # 上线一定开

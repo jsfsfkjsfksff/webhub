@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>留言墙</title>
+    <link rel="stylesheet" th:href="@{/style.css}">
+    <link th:href="@{/cover{num}.jpg(num=${num})}" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+
+<body>
+
+    <div class="background-animation"></div>
+
+    <header class="glass-header">
+        <h1>留言墙</h1>
+        <button id="postBtn" class="post-btn">写留言</button>
+    </header>
+
+    <main class="container">
+        <!-- 瀑布流容器 -->
+        <div class="masonry-grid" id="masonryContainer">
+
+            <!-- Thymeleaf 初始渲染 (SSR) -->
+            <!-- 假设后端传递了 'messages' Page/List 对象 -->
+            <div class="message-card" th:each="msg : ${messages}" th:data-id="${msg.id}">
+                <div class="card-header">
+                    <img th:src=${url}
+                        alt="avatar" class="avatar">
+                    <span class="nickname" th:text="${msg.getNickname()}">用户昵称</span>
+                </div>
+                <div class="card-body">
+                    <p th:text="${msg.getContent()}">这里是留言内容...</p>
+                </div>
+                <div class="card-footer">
+                    <span class="time"
+                        th:text="${#temporals.format(msg.getCreatedAt(), 'yyyy-MM-dd HH:mm')}">2023-10-27</span>
+                    <button class="like-btn"><i class="far fa-heart"></i></button>
+                </div>
+            </div>
+
+            <!-- 空状态提示 (如果列表为空) -->
+            <div th:if="${messages == null or messages.isEmpty()}" class="empty-state" style="display: none;">
+                <p>暂时还没有留言哦，快来发第一条吧!</p>
+            </div>
+
+        </div>
+
+        <div class="loading-more" id="loadingMore">
+            <i class="fas fa-spinner fa-spin"></i> 正在加载更多美好...
+        </div>
+    </main>
+
+    <!-- 发布留言模态框 -->
+    <div id="modalOverlay" class="modal-overlay">
+        <div class="modal glass-card">
+            <button class="close-btn" id="closeModal">&times;</button>
+            <h2>写下你的心情</h2>
+            <form id="postForm">
+                <div class="form-group">
+                    <input type="text" id="nicknameInput" name="nickname" placeholder="怎么称呼你？(可选)" maxlength="10">
+                </div>
+                <div class="form-group">
+                    <textarea id="contentInput" name="content" placeholder="分享温暖的瞬间..." rows="5" required
+                        maxlength="500"></textarea>
+                </div>
+                <button type="submit" class="submit-btn">发送</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Toast 提示 -->
+    <div id="toast" class="toast">发送成功！</div>
+
+    <script th:src="@{/script.js}"></script>
+
+    <!-- 后端交互逻辑 (Backend Interaction) -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // 状态管理
+            let currentPage = 0;
+            let isLoading = false;
+            let isLastPage = false;
+
+            const postForm = document.getElementById('postForm');
+
+            // --- 提交留言 (Form Submission) ---
+            if (postForm) {
+                postForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+
+                    const formData = new FormData(postForm);
+                    const data = {
+                        nickname: formData.get('nickname'),
+                        content: formData.get('content')
+                    };
+
+                    try {
+                        const response = await fetch('/api/insert', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(data)
+                        });
+
+                        if (response.ok) {
+                            const resData = await response.json();
+                            // 调用 UI 方法更新视图
+                            if (window.WebHubUI) {
+                                WebHubUI.renderCard({
+                                    ...data,
+                                    createdAt: resData.data ? resData.data.createdAt : new Date().toLocaleString()
+                                }, 'prepend');
+                                WebHubUI.showToast('✨ 留言发布成功！');
+                                WebHubUI.closeModal();
+                            }
+                        } else {
+                            if (window.WebHubUI) WebHubUI.showToast('❌ 发布失败，请稍后再试');
+                        }
+                    } catch (error) {
+                        console.error('Error:', error);
+                        // 模拟成功 (保留原有开发体验，用于演示)
+                        if (window.WebHubUI) {
+                            WebHubUI.renderCard({ ...data, createTime: '刚刚' }, 'prepend');
+                            WebHubUI.showToast('✨ (模拟) 留言发布成功！');
+                            WebHubUI.closeModal();
+                        }
+                    }
+                });
+            }
+
+            // --- 加载更多 (Load More Data) ---
+            async function loadMoreMessages() {
+                if (isLoading || isLastPage) return;
+
+                isLoading = true;
+                if (window.WebHubUI) WebHubUI.updateLoadingState('loading');
+
+                try {
+                    const response = await fetch(`/api/messages/list?page=${currentPage + 1}&size=20`);
+                    if (response.ok) {
+                        const resData = await response.json();
+                        const messages = resData.data.records;
+
+                        if (messages && messages.length > 0) {
+                            if (window.WebHubUI) {
+                                messages.forEach(msg => WebHubUI.renderCard(msg, 'append'));
+                            }
+                            currentPage++;
+                            // Check for last page (MyBatis Plus: current >= pages)
+                            if (resData.data.current >= resData.data.pages) {
+                                isLastPage = true;
+                                if (window.WebHubUI) WebHubUI.updateLoadingState('no-more');
+                            } else {
+                                if (window.WebHubUI) WebHubUI.updateLoadingState('stop');
+                            }
+                        } else {
+                            isLastPage = true;
+                            if (window.WebHubUI) WebHubUI.updateLoadingState('no-more');
+                        }
+                    }
+                } catch (error) {
+                    console.error('Load more error:', error);
+                    // 出错时停止 loading 动画
+                    if (window.WebHubUI) WebHubUI.updateLoadingState('stop');
+                } finally {
+                    isLoading = false;
+                    // 如果不是最后一页且未在加载，隐藏 loading
+                    if (!isLastPage && window.WebHubUI) WebHubUI.updateLoadingState('stop');
+                }
+            }
+
+            // 绑定 UI 层的触底事件
+            // 等待 WebHubUI 初始化
+            setTimeout(() => {
+                if (window.WebHubUI) {
+                    window.WebHubUI.onReachBottom = loadMoreMessages;
+
+                    // 绑定点赞事件
+                    window.WebHubUI.onLike = async (id, btn) => {
+                        if (!id) return;
+
+                        // 乐观 UI 更新 (立即变色)
+                        const isCurrentlyLiked = btn.classList.contains('active');
+                        // 切换状态
+                        if (window.WebHubUI) WebHubUI.updateLikeState(btn, !isCurrentlyLiked);
+
+                        try {
+                            // 假设后端 API: POST /api/messages/{id}/like
+                            // const response = await fetch(`/api/messages/${id}/like`, { method: 'POST' });
+                            // if (!response.ok) throw new Error('Failed');
+
+                            // 模拟请求延时
+                            // await new Promise(r => setTimeout(r, 300));
+                            console.log(`Liked message ${id}`);
+                        } catch (e) {
+                            console.error(e);
+                            // 失败回滚
+                            if (window.WebHubUI) {
+                                WebHubUI.updateLikeState(btn, isCurrentlyLiked);
+                                WebHubUI.showToast('❌ 点赞失败，请稍后重试');
+                            }
+                        }
+                    };
+                }
+            }, 100);
+        });
+    </script>
+</body>
+
+</html>
